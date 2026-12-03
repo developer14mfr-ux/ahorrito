@@ -1,0 +1,90 @@
+name: Armar APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "www/**"
+      - "assets/**"
+      - "package.json"
+      - "capacitor.config.json"
+      - ".github/workflows/apk.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Revisar la llave
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KP: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+        run: |
+          if [ -z "$KS" ] || [ -z "$KP" ]; then
+            echo "::error::Faltan los secretos ANDROID_KEYSTORE_B64 y ANDROID_KEYSTORE_PASS (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Instalar
+        run: npm install --no-audit --no-fund
+
+      - name: Apuntar la app a tu página de GitHub
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          URL="https://$OWNER.github.io/${{ github.event.repository.name }}/"
+          echo "La app abrirá: $URL"
+          node -e "const fs=require('fs'),f='capacitor.config.json',c=JSON.parse(fs.readFileSync(f));c.server.url=process.argv[1];fs.writeFileSync(f,JSON.stringify(c,null,2))" "$URL"
+          sed -i "s#__URL__#$URL#g" www/index.html www/offline.html
+
+      - name: Crear proyecto Android
+        run: npx cap add android
+
+      - name: Ícono y pantalla de inicio
+        continue-on-error: true
+        run: npx @capacitor/assets generate --android --iconBackgroundColor "#3f3c9a" --iconBackgroundColorDark "#3f3c9a" --splashBackgroundColor "#3f3c9a" --splashBackgroundColorDark "#3f3c9a"
+
+      - name: Sincronizar
+        run: |
+          npx cap sync android
+          F=$(ls android/app/build.gradle*)
+          N=${{ github.run_number }}
+          sed -i -E "s/versionCode( =)? [0-9]+/versionCode\1 $N/; s/versionName( =)? \"[^\"]*\"/versionName\1 \"1.$N\"/" "$F"
+          grep -E "versionCode|versionName" "$F"
+
+      - name: Armar
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Firmar
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KP: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+        run: |
+          echo "$KS" | tr -d ' \r\n' | base64 -d > ahorrito.jks
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/zipalign" -p -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
+          "$BT/apksigner" sign --ks ahorrito.jks --ks-pass env:KP --ks-key-alias ahorrito --key-pass env:KP --out Ahorrito.apk aligned.apk
+          "$BT/apksigner" verify Ahorrito.apk && echo "APK firmado"
+
+      - name: Publicar para descargar
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.${{ github.run_number }}
+          name: Ahorrito 1.${{ github.run_number }}
+          body: Descarga Ahorrito.apk desde tu celular e instálalo encima del anterior.
+          files: Ahorrito.apk
+          make_latest: true
