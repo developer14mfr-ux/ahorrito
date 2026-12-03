@@ -1,0 +1,13 @@
+{
+  "appId": "pe.caro.ahorrito",
+  "appName": "Ahorrito",
+  "webDir": "www",
+  "server": {
+    "url": "",
+    "errorPath": "offline.html",
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}
